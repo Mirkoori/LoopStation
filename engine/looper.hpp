@@ -1,0 +1,261 @@
+// Loop Lab: motore della loop station. Nessuna dipendenza, nessuna allocazione in process().
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace ll {
+constexpr int TRACKS = 4;
+constexpr double MAX_SECONDS = 60.0;
+enum State { EMPTY, ARMED, REC, PLAY, DUB, STOPPED };
+enum Cmd { MAIN, STOP, UNDO, CLEAR, REVERSE };
+
+struct Track {
+  State state = EMPTY;
+  std::vector<float> buf[2], old[2];
+  std::vector<uint32_t> mark;   // in quale sovraincisione il campione e' stato salvato
+  uint32_t pass = 0;
+  int len = 0, pos = 0, count = 0, tail = 0;
+  double beats = 0, anchor = 0, start = 0, end = 0;  // beats > 0: loop agganciato al tempo
+  bool synced = false, reversed = false, canUndo = false, byTransport = false;
+  float gain = 0, vol = 1, dubGain = 0;
+};
+
+struct Settings {
+  int bars = 4;            // 0 = durata libera
+  bool quantize = true, click = false, follow = true;
+  float feedback = 1, monitor = 1, master = 1;
+  double latencyMs = 0;
+};
+
+class Looper {
+public:
+  Track t[TRACKS];
+  Settings s;
+  double beat = 0, bpm = 120, sr = 48000;
+  int beatsPerBar = 4;
+
+  void init(double rate) {
+    sr = rate; maxLen = (int)(MAX_SECONDS * rate);
+    for (auto& x : t) {
+      x = Track();
+      for (int c = 0; c < 2; ++c) { x.buf[c].assign((size_t)maxLen, 0.f); x.old[c].assign((size_t)maxLen, 0.f); }
+      x.mark.assign((size_t)maxLen, 0u);
+    }
+    beat = 0; hostWas = false; clickEnv = 0;
+  }
+  int maxLength() const { return maxLen; }
+
+  // una volta per blocco, prima di process()
+  void transport(bool hostPlaying, double hostBeat, double hostBpm) {
+    if (hostBpm > 20 && hostBpm < 999) bpm = hostBpm;
+    if (hostPlaying) beat = hostBeat;
+    if (s.follow && hostPlaying != hostWas)
+      for (auto& x : t) {
+        if (!hostPlaying && x.state != EMPTY && x.state != STOPPED) { stop(x); x.byTransport = x.len > 0; }
+        else if (hostPlaying && x.state == STOPPED && x.byTransport) { x.state = PLAY; x.byTransport = false; x.pos = 0; }
+      }
+    hostWas = hostPlaying; playing = hostPlaying;
+  }
+
+  void command(int i, Cmd c) {
+    if (i < 0 || i >= TRACKS) return;
+    auto& x = t[i];
+    switch (c) {
+      case MAIN:
+        if (x.state == EMPTY) record(i);
+        else if (x.state == ARMED) x.state = EMPTY;                 // annulla
+        else if (x.state == REC) closeRequest(x);
+        else if (x.state == PLAY) dub(i);
+        else if (x.state == DUB) x.state = PLAY;
+        else { x.state = PLAY; x.pos = 0; x.byTransport = false; }
+        break;
+      case STOP: stop(x); x.byTransport = false; break;
+      case UNDO:
+        if (x.canUndo) {                                            // annulla / ripristina
+          if (x.state == DUB) x.state = PLAY;
+          for (int j = 0; j < x.len; ++j) if (x.mark[(size_t)j] == x.pass)
+            for (int c2 = 0; c2 < 2; ++c2) std::swap(x.buf[c2][(size_t)j], x.old[c2][(size_t)j]);
+          ++version;
+        }
+        break;
+      case CLEAR: clear(x); break;
+      case REVERSE: x.reversed = !x.reversed; break;
+    }
+  }
+  void stopAll() { for (int i = 0; i < TRACKS; ++i) command(i, STOP); }
+  void playAll() { for (auto& x : t) if (x.state == STOPPED) { x.state = PLAY; x.pos = 0; x.byTransport = false; } }
+  void clearAll() { for (auto& x : t) clear(x); }
+
+  // in e out possono essere gli stessi buffer
+  void process(const float* inL, const float* inR, float* outL, float* outR, int n) {
+    const double perSample = bpm / 60.0 / sr;
+    const int lat = (int)(s.latencyMs * 0.001 * sr);
+    const int fade = (int)(0.01 * sr);
+    const float smooth = (float)(1.0 - std::exp(-1.0 / (0.008 * sr)));
+    for (int k = 0; k < n; ++k) {
+      const float in[2] = { inL ? inL[k] : 0.f, inR ? inR[k] : 0.f };
+      float mix[2] = { in[0] * s.monitor, in[1] * s.monitor };
+      for (auto& x : t) {
+        if (x.state == ARMED && beat >= x.start - perSample * 0.5) { x.state = REC; x.count = 0; }
+        if (x.state == REC) capture(x, in, lat, perSample);
+        const bool sounding = x.state == PLAY || x.state == DUB;
+        const float target = sounding ? x.vol : 0.f;
+        x.gain += (target - x.gain) * smooth;
+        if (x.len <= 0 || (!sounding && x.gain < 1.0e-4f)) continue;
+
+        const double where = position(x);
+        const int i0 = std::min((int)where, x.len - 1), i1 = (i0 + 1) % x.len;
+        const float fr = (float)(where - i0);
+        int w = x.synced ? (int)(where + 0.5) - lat : x.pos - lat;       // scrittura: compensa la latenza
+        w = ((w % x.len) + x.len) % x.len;
+        const int wi = x.reversed ? x.len - 1 - w : w;
+
+        if (x.tail > 0) {                          // giunta: la coda sfuma dentro l'inizio
+          const int j = fade - x.tail;
+          if (j < x.len) { const float g = (float)j / fade;
+            for (int c = 0; c < 2; ++c) x.buf[c][(size_t)j] = x.buf[c][(size_t)j] * g + in[c] * (1.f - g); }
+          --x.tail;
+        }
+        if (x.state == DUB) {
+          x.dubGain = std::min(1.f, x.dubGain + 1.f / (0.005f * (float)sr));
+          if (x.mark[(size_t)wi] != x.pass) {
+            x.mark[(size_t)wi] = x.pass;
+            for (int c = 0; c < 2; ++c) x.old[c][(size_t)wi] = x.buf[c][(size_t)wi];
+          }
+          for (int c = 0; c < 2; ++c) x.buf[c][(size_t)wi] = x.old[c][(size_t)wi] * s.feedback + in[c] * x.dubGain;
+          x.canUndo = true;
+        }
+        const int r0 = x.reversed ? x.len - 1 - i0 : i0, r1 = x.reversed ? x.len - 1 - i1 : i1;
+        for (int c = 0; c < 2; ++c) mix[c] += x.gain * (x.buf[c][(size_t)r0] * (1.f - fr) + x.buf[c][(size_t)r1] * fr);
+        if (!x.synced) x.pos = (x.pos + 1) % x.len;
+      }
+      click(mix, perSample);
+      outL[k] = mix[0] * s.master;
+      if (outR) outR[k] = mix[1] * s.master;
+      beat += perSample;
+    }
+  }
+
+  // 0..1, per l'interfaccia
+  float progress(int i) const {
+    const auto& x = t[i];
+    if (x.state == REC) {
+      if (x.end > x.start) return (float)std::clamp((beat - x.start) / (x.end - x.start), 0.0, 1.0);
+      return (float)x.count / (float)maxLen;
+    }
+    if (x.len <= 0 || x.state == STOPPED) return 0;
+    double p = position(x) / x.len;
+    return (float)(x.reversed ? 1.0 - p : p);
+  }
+  // cambia ogni volta che il contenuto di un loop cambia (per ridisegnare le onde)
+  uint32_t contentVersion() const { return version; }
+
+  // ripristino di un loop salvato
+  void restore(int i, const float* l, const float* r, int n, double beats, bool reversed) {
+    auto& x = t[i]; clear(x);
+    n = std::min(n, maxLen); if (n <= 0) return;
+    std::copy(l, l + n, x.buf[0].begin()); std::copy(r, r + n, x.buf[1].begin());
+    x.len = n; x.beats = beats; x.synced = beats > 0; x.reversed = reversed; x.anchor = 0; x.state = STOPPED; ++version;
+  }
+
+private:
+  int maxLen = 0;
+  bool playing = false, hostWas = false;
+  uint32_t version = 0, passes = 0;
+  float clickEnv = 0, clickPhase = 0, clickStep = 0;
+  long long lastBeat = -1000000;
+
+  bool anyContent() const { for (auto& x : t) if (x.state != EMPTY) return true; return false; }
+  double nextBar() const { return std::ceil(beat / beatsPerBar - 1.0e-6) * beatsPerBar; }
+  double position(const Track& x) const {
+    if (!x.synced) return x.pos;
+    double f = (beat - x.anchor) / x.beats; f -= std::floor(f);
+    double p = f * x.len;
+    if (std::abs(p - std::round(p)) < 1.0e-3) p = std::round(p);
+    return p >= x.len ? 0.0 : p;
+  }
+  void record(int i) {
+    // un solo loop in registrazione alla volta
+    for (auto& y : t) { if (y.state == REC) closeRequest(y); else if (y.state == ARMED) y.state = EMPTY; else if (y.state == DUB) y.state = PLAY; }
+    auto& x = t[i];
+    x.len = 0; x.count = 0; x.pos = 0; x.tail = 0; x.reversed = false; x.canUndo = false; x.byTransport = false; x.end = 0; x.beats = 0;
+    x.synced = s.quantize;
+    if (!s.quantize) {
+      x.state = REC; x.start = beat;
+      if (s.bars > 0) x.end = beat + s.bars * beatsPerBar;
+      return;
+    }
+    if (!playing && !anyContent()) beat = 0;       // primo loop con la DAW ferma: parte subito
+    x.start = nextBar();
+    if (s.bars > 0) x.end = x.start + std::min<double>(s.bars * beatsPerBar, std::floor(maxBeats() / beatsPerBar) * beatsPerBar);
+    x.state = ARMED;
+  }
+  double maxBeats() const { return MAX_SECONDS * bpm / 60.0; }
+  void closeRequest(Track& x) {
+    if (!x.synced) { x.end = beat; return; }       // libero: chiude subito
+    double bars = (beat - x.start) / beatsPerBar;  // premuto appena dopo l'"uno": vale la battuta finita
+    double whole = std::floor(bars);
+    bars = std::max(1.0, (whole >= 1 && bars - whole < 0.15) ? whole : std::ceil(bars));
+    x.end = x.start + bars * beatsPerBar;
+  }
+  void capture(Track& x, const float* in, int lat, double perSample) {
+    const int j = x.count - lat;
+    if (x.synced) {
+      // a tempo: l'indice segue i battiti, cosi' un cambio di bpm non sfasa il loop
+      if (x.len == 0) x.len = -1;
+      const double total = x.end > x.start ? x.end - x.start : 0;
+      if (j >= 0 && j < maxLen) { x.buf[0][(size_t)j] = in[0]; x.buf[1][(size_t)j] = in[1]; }
+      ++x.count;
+      const bool done = (total > 0 && (beat + perSample - x.start) >= total + lat * perSample - perSample * 0.5) || j + 1 >= maxLen;
+      if (!done) return;
+      x.beats = total > 0 ? total : (x.count - lat) * perSample;
+      finish(x, std::min(maxLen, std::max(1, j + 1)), x.start);
+      if (j + 1 >= maxLen) x.beats = x.len * perSample;
+    } else {
+      if (x.end > 0 && beat >= x.end - perSample * 0.5 && x.count - lat >= 0 && x.end > x.start) {
+        if (j >= 0) { finish(x, std::max(1, j), 0); x.pos = lat % x.len; return; }
+      }
+      if (j >= 0 && j < maxLen) { x.buf[0][(size_t)j] = in[0]; x.buf[1][(size_t)j] = in[1]; }
+      ++x.count;
+      if (j + 1 >= maxLen) { finish(x, maxLen, 0); x.pos = lat % x.len; }
+    }
+  }
+  void finish(Track& x, int n, double anchor) {
+    x.len = n; x.anchor = anchor; x.pos = 0; x.state = PLAY; x.gain = x.vol;
+    x.tail = (int)(0.01 * sr); x.dubGain = 0; ++version;
+  }
+  void dub(int i) {
+    for (auto& y : t) if (y.state == DUB) y.state = PLAY; else if (y.state == REC) closeRequest(y);
+    auto& x = t[i];
+    x.state = DUB; x.pass = ++passes; x.dubGain = 0; ++version;
+  }
+  void stop(Track& x) {
+    if (x.state == ARMED) x.state = EMPTY;
+    else if (x.state == REC) { x.state = EMPTY; x.len = 0; }   // stop in registrazione = scarta
+    else if (x.state != EMPTY) x.state = STOPPED;
+    x.tail = 0;
+  }
+  void clear(Track& x) {
+    x.state = EMPTY; x.len = 0; x.beats = 0; x.canUndo = false; x.reversed = false; x.byTransport = false; x.gain = 0; x.tail = 0; ++version;
+  }
+  void click(float* mix, double perSample) {
+    bool armed = false, any = false;
+    for (auto& x : t) { armed |= x.state == ARMED || x.state == REC; any |= x.state != EMPTY && x.state != STOPPED; }
+    const auto b = (long long)std::floor(beat + perSample * 0.5);
+    if (b != lastBeat) {
+      lastBeat = b;
+      if (s.click && (any || armed || playing)) {
+        clickEnv = 0.25f; clickPhase = 0;
+        clickStep = (float)(6.283185 * (((b % beatsPerBar) + beatsPerBar) % beatsPerBar == 0 ? 1600.0 : 1000.0) / sr);
+      }
+    }
+    if (clickEnv > 1.0e-4f) {
+      const float v = std::sin(clickPhase) * clickEnv;
+      clickPhase += clickStep; clickEnv *= (float)std::exp(-1.0 / (0.012 * sr));
+      mix[0] += v; mix[1] += v;
+    }
+  }
+};
+}

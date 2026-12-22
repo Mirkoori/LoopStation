@@ -1,0 +1,160 @@
+﻿<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LOOP LAB</title>
+<style>
+:root{--ink:#f1f0ff;--dim:#9a9bbd;--line:#ffffff17}
+*{box-sizing:border-box;margin:0;padding:0;user-select:none}
+body{min-height:100vh;color:var(--ink);font:13px/1.4 "Space Grotesk","Avenir Next",system-ui,sans-serif;
+  background:radial-gradient(60vw 50vh at 8% -5%,#6d3bd855,transparent 70%),radial-gradient(55vw 50vh at 100% 10%,#0fb5a63a,transparent 70%),radial-gradient(60vw 60vh at 60% 110%,#ff5d7a2b,transparent 70%),#07080f;background-attachment:fixed}
+main{width:1180px;margin:0 auto;padding:16px 18px}
+button,select,input[type=number]{background:linear-gradient(#2e3145,#222434);color:var(--ink);border:1px solid #42465f;border-radius:10px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+button:hover,select:hover{border-color:#7a80a3}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #5fd0c5;outline-offset:2px}
+button:disabled{opacity:.3;cursor:default}
+select{appearance:none;-webkit-appearance:none;text-align:center}
+select option{background:#15162a}
+input[type=number]{width:74px;cursor:text}
+.panel{--c:#9d7bff;background:linear-gradient(165deg,color-mix(in srgb,var(--c) 13%,#10111f),#0c0d18 60%);border:1px solid color-mix(in srgb,var(--c) 35%,transparent);border-radius:20px;padding:14px}
+header{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+h1{font-size:34px;font-weight:800;letter-spacing:.14em;background:linear-gradient(95deg,#ffc46b,#ff6f91 35%,#9d7bff 65%,#4fe0d0);-webkit-background-clip:text;background-clip:text;color:transparent}
+header small{margin-right:auto;color:var(--dim);letter-spacing:.35em;font-size:10px}
+#beats{display:flex;gap:6px;margin:0 6px}#beats i{width:11px;height:11px;border-radius:50%;background:#ffffff1c}
+#beats i.on{background:#ffc46b;box-shadow:0 0 14px #ffc46b}#beats i.one.on{background:#ff6f91;box-shadow:0 0 16px #ff6f91}
+#tempoBox{display:flex;align-items:center;gap:8px;color:var(--dim)}#hostBpm{color:var(--ink);font-weight:700;font-size:16px}
+.opts{--c:#ff6f91;display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.opts>span{color:var(--dim);margin-right:-2px}.opts .gap{margin-right:auto}
+.tog.on{background:#ff6f91;border-color:#ff6f91;color:#1b0b10}
+#midi.on{background:#38e1ff;color:#04171c;border-color:#38e1ff}
+#tracks{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.track{position:relative}
+.track h2{display:flex;align-items:center;gap:9px;font-size:13px;letter-spacing:.25em;color:var(--c)}
+.track h2::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 14px var(--c)}
+.track h2 em{margin-left:auto;font-style:normal;letter-spacing:0;color:var(--dim);font-variant-numeric:tabular-nums}
+.big{display:block;width:176px;height:176px;margin:14px auto 12px;border-radius:50%;padding:0;border:0;position:relative;
+  background:conic-gradient(var(--ring,var(--c)) calc(var(--p,0)*1turn),#2c3044 0)}
+.big::after{content:"";position:absolute;inset:9px;border-radius:50%;background:radial-gradient(circle at 50% 30%,#2b2e44,#0e0f1a)}
+.big b{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:21px;letter-spacing:.08em}
+.big b small{font-size:11px;font-weight:500;letter-spacing:0;color:var(--dim)}
+.play .big{box-shadow:0 0 30px color-mix(in srgb,var(--c) 45%,transparent)}
+.rec .big{--ring:#e8334f;box-shadow:0 0 34px #e8334f88}.rec .big::after{background:#b51f38}
+.dub .big{--ring:#ffb454;box-shadow:0 0 34px #ffb45488}.dub .big::after{background:#8a5210}
+.rec .big b small,.dub .big b small{color:#fff}
+.armed .big{animation:blink .7s infinite}@keyframes blink{50%{box-shadow:0 0 0 8px #e8334f55}}
+canvas{width:100%;height:58px;display:block;background:#05060c;border-radius:12px;border:1px solid #252938}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}.row button{padding:7px 4px;font-size:12px}
+.row button.on{background:var(--c);border-color:var(--c);color:#0b0c12}
+label{display:block;font-size:11px;color:var(--dim);margin-top:10px}label span{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:20px;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:9px;background:linear-gradient(90deg,var(--c) var(--v,50%),#ffffff18 var(--v,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;margin-top:-4.5px;border-radius:50%;background:#fff;border:3px solid var(--c);box-shadow:0 0 10px var(--c)}
+.out{--c:#4fe0d0;margin-top:12px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px 26px}.out label{margin-top:0}
+#meter{height:8px;margin-top:8px;background:#ffffff14;border-radius:9px;overflow:hidden}#meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4fe0d0,#9d7bff,#ff6f91)}
+footer{color:var(--dim);font-size:11px;text-align:center;margin-top:10px;min-height:16px}
+.learn [data-a]{outline:2px dashed #38e1ff99;outline-offset:2px;cursor:crosshair}
+.learn [data-a].pick{outline:3px solid #38e1ff;box-shadow:0 0 18px #38e1ff}
+.learn [data-cc]::before{content:attr(data-cc);position:absolute;top:2px;right:2px;z-index:3;font-size:9px;background:#38e1ff;color:#04171c;border-radius:5px;padding:0 4px}
+.learn button[data-a]{position:relative}
+[hidden]{display:none!important}
+</style></head><body><main>
+<header><h1>LOOP LAB</h1><small>LOOP STATION</small>
+  <div id="beats"></div>
+  <div id="tempoBox">BPM <b id="hostBpm" hidden></b><input id="tempo" type="number" min="40" max="220" aria-label="BPM"><button id="tap">Tap</button></div>
+  <button id="midi">MIDI learn</button><button id="unmap" hidden>Azzera MIDI</button>
+</header>
+<div class="panel opts">
+  <span>Durata</span><select id="bars" aria-label="Durata del loop"><option value="0">Libera</option><option value="1">1 battuta</option><option value="2">2 battute</option><option value="3">4 battute</option><option value="4">8 battute</option></select>
+  <button class="tog" data-t="quantize" title="Inizio e fine sulla battuta">Aggancia alle battute</button>
+  <button class="tog" data-t="follow" title="Stop e Play della DAW fermano e riavviano i loop">Segui la DAW</button>
+  <button class="tog" data-t="monitor" title="Il suono in ingresso passa in uscita">Ascolta ingresso</button>
+  <button class="tog" data-t="click">Click</button>
+  <span class="gap"></span>
+  <button data-a="20">■ Ferma tutto</button><button data-a="21">▶ Riparti tutto</button><button id="clearAll" data-a="22">Cancella tutto</button>
+</div>
+<div id="tracks"></div>
+<div class="panel out">
+  <label>Volume uscita <span></span><input type="range" data-p="master" min="0" max="1.5" step=".01"></label>
+  <label>Feedback sovraincisione <span></span><input type="range" data-p="feedback" min="0" max="1" step=".01"></label>
+  <label title="Sposta indietro la registrazione se il loop suona in ritardo">Compensazione latenza <span></span><input type="range" data-p="latency" min="0" max="200" step="1"></label>
+  <label>Ingresso<div id="meter"><i></i></div></label>
+</div>
+<footer id="help">Tasto tondo: registra → ascolta → sovraincidi · Annulla toglie (o rimette) l’ultima sovraincisione · tasti 1-4</footer>
+</main>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const be=window.__JUCE__?.backend,send=(...m)=>be&&be.emitEvent('msg',{m});
+const COLORS=['#ffb454','#4fe0d0','#9d7bff','#ff6f91'],NAMES=['empty','armed','rec','play','dub','stopped'];
+let S={midi:[],learning:-1},learn=false,peaks=[[],[],[],[]],last=[],taps=[],confirmAll=0;
+const tracks=COLORS.map((c,i)=>{
+  const el=document.createElement('section');el.className='panel track';el.style.setProperty('--c',c);
+  el.innerHTML=`<h2>LOOP ${i+1}<em></em></h2><button class="big" data-a="${i*5}"><b></b></button><canvas width="500" height="116"></canvas>
+  <div class="row"><button data-a="${i*5+1}">■ Ferma</button><button data-a="${i*5+2}">↶ Annulla</button><button data-a="${i*5+4}">⇄ Reverse</button><button data-a="${i*5+3}">✕ Cancella</button></div>
+  <label>Volume <span></span><input type="range" data-p="vol${i}" min="0" max="1.5" step=".01"></label>`;
+  $('#tracks').append(el);
+  return{el,c,big:el.querySelector('.big'),txt:el.querySelector('b'),len:el.querySelector('em'),cv:el.querySelector('canvas'),b:[...el.querySelectorAll('.row button')]};
+});
+for(let i=0;i<4;i++)$('#beats').append(Object.assign(document.createElement('i'),{className:i?'':'one'}));
+
+const fmt=(p,v)=>p==='latency'?Math.round(v)+' ms':Math.round(v*100)+'%';
+function paint(r){r.style.setProperty('--v',(r.value-r.min)/(r.max-r.min)*100+'%');r.parentElement.querySelector('span').textContent=fmt(r.dataset.p,+r.value)}
+for(const r of $$('input[type=range]')){
+  r.value=r.dataset.p==='latency'?0:1;paint(r);let held=false;
+  r.addEventListener('pointerdown',()=>{held=true;r.dataset.held=1;send('gesture',r.dataset.p,1)});
+  r.addEventListener('pointerup',()=>{if(held){held=false;delete r.dataset.held;send('gesture',r.dataset.p,0)}});
+  r.oninput=()=>{paint(r);send('set',r.dataset.p,+r.value)};
+  r.ondblclick=()=>{r.value=r.dataset.p==='latency'?0:1;r.oninput()};
+}
+function act(a){
+  const el=$(`[data-a="${a}"]`);
+  if(learn){send('learn',a);S.learning=a;showMap();return}
+  if(a===22&&Date.now()-confirmAll>2500){confirmAll=Date.now();el.textContent='Sicuro? Premi ancora';setTimeout(()=>el.textContent='Cancella tutto',2500);return}
+  if(a===22){confirmAll=0;el.textContent='Cancella tutto'}
+  send('act',a);
+}
+for(const b of $$('[data-a]')){b.onpointerdown=e=>{if(e.button===0&&!b.disabled)act(+b.dataset.a)};b.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();act(+b.dataset.a)}}}
+for(const b of $$('.tog'))b.onclick=()=>{const k=b.dataset.t,v=S[k]>.5?0:1;S[k]=v;b.classList.toggle('on',!!v);send('set',k,v)};
+$('#bars').onchange=e=>send('set','bars',+e.target.value);
+$('#tempo').onchange=e=>send('set','tempo',Math.min(220,Math.max(40,+e.target.value||100)));
+$('#tap').onclick=()=>{const t=performance.now();if(t-taps.at(-1)>2000)taps=[];taps.push(t);taps=taps.slice(-5);
+  if(taps.length>1){const v=Math.round(60000*(taps.length-1)/(t-taps[0]));if(v>=40&&v<=220){$('#tempo').value=v;send('set','tempo',v)}}};
+$('#midi').onclick=()=>{learn=!learn;document.body.classList.toggle('learn',learn);$('#midi').classList.toggle('on',learn);$('#unmap').hidden=!learn;
+  if(!learn)send('learn',-1);S.learning=-1;showMap();
+  $('#help').textContent=learn?'Clicca un comando, poi premi un pedale o un tasto del controller. In una DAW, manda il MIDI alla traccia del plugin.':'Tasto tondo: registra → ascolta → sovraincidi · Annulla toglie (o rimette) l’ultima sovraincisione · tasti 1-4'};
+$('#unmap').onclick=()=>send('unmap');
+addEventListener('keydown',e=>{const n=+e.key-1;if(n>=0&&n<4&&!e.repeat&&!/INPUT|SELECT/.test(e.target.tagName))act(n*5)});
+function showMap(){for(const b of $$('[data-a]')){const a=+b.dataset.a,k=S.midi[a]??-1;b.classList.toggle('pick',learn&&S.learning===a);
+  if(k<0)delete b.dataset.cc;else b.dataset.cc=k<128?'N'+k:'CC'+(k-128)}}
+function onState(s){
+  S=s;for(const b of $$('.tog'))b.classList.toggle('on',s[b.dataset.t]>.5);
+  $('#bars').value=Math.round(s.bars);if(document.activeElement!==$('#tempo'))$('#tempo').value=Math.round(s.tempo);
+  for(const r of $$('input[type=range]'))if(!r.dataset.held){r.value=s[r.dataset.p];paint(r)}
+  showMap();
+}
+function draw(i,p){
+  const t=tracks[i],g=t.cv.getContext('2d'),W=t.cv.width,H=t.cv.height,w=peaks[i],m=last[i]||{};
+  g.clearRect(0,0,W,H);
+  g.fillStyle=m.s===2?'#e8334f':m.s===4?'#ffb454':t.c;g.globalAlpha=m.s===5?.35:1;
+  for(let k=0;k<w.length;k++){const a=Math.max(1,Math.min(1,w[m.rev?w.length-1-k:k])*(H-14));g.fillRect(k*W/w.length,(H-a)/2,W/w.length-1,a)}
+  g.globalAlpha=1;
+  if(m.s>=3&&m.s<=4){g.fillStyle='#fff';g.fillRect((m.rev?1-p:p)*(W-3),0,3,H)}
+}
+function onMeter(m){
+  const beat=Math.floor(((m.beat%4)+4)%4),live=m.playing||m.tracks.some(t=>t.s>0&&t.s<5);
+  $$('#beats i').forEach((d,i)=>d.classList.toggle('on',live&&i===beat));
+  $('#tempo').hidden=$('#tap').hidden=m.host;$('#hostBpm').hidden=!m.host;$('#hostBpm').textContent=Math.round(m.bpm*10)/10;
+  $('#meter i').style.width=Math.min(100,Math.sqrt(m.level)*100)+'%';
+  m.tracks.forEach((x,i)=>{
+    const t=tracks[i];last[i]=x;
+    t.el.className='panel track '+NAMES[x.s];
+    t.big.style.setProperty('--p',x.s===5?0:x.p);
+    const [a,b]=[['● REC','registra'],['ATTENDI','parte sull’uno'],['● REC','premi per chiudere'],['▶ PLAY','premi per sovraincidere'],['◉ DUB','premi per ascoltare'],['■ STOP','premi per ripartire']][x.s];
+    const html=a+'<small>'+b+'</small>';if(t.txt.innerHTML!==html)t.txt.innerHTML=html;
+    t.len.textContent=x.sec?x.sec.toFixed(1)+' s':'';
+    t.b[0].disabled=!learn&&x.s===0;t.b[1].disabled=!learn&&!x.undo;t.b[2].disabled=!learn&&!x.sec;t.b[3].disabled=!learn&&x.s===0;
+    t.b[2].classList.toggle('on',x.rev);
+    draw(i,x.p);
+  });
+}
+function fit(){const m=$('main');m.style.zoom=1;m.style.zoom=Math.min(innerWidth/1180,innerHeight/m.offsetHeight)}
+addEventListener('resize',fit);
+onMeter({beat:0,bpm:100,level:0,tracks:COLORS.map(()=>({s:0,p:0,sec:0}))});onState({bars:3,quantize:1,follow:1,monitor:1,click:0,tempo:100,master:1,feedback:1,latency:0,vol0:1,vol1:1,vol2:1,vol3:1,midi:[],learning:-1});fit();
+if(be){be.addEventListener('state',onState);be.addEventListener('meter',onMeter);be.addEventListener('waves',w=>{peaks=w;peaks.forEach((_,i)=>draw(i,last[i]?.p||0))});send('ready')}
+</script></body></html>
