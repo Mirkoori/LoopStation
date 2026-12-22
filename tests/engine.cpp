@@ -70,5 +70,23 @@ int main() {
   l.command(0, MAIN); run(l, 30000, 0.1f); l.command(0, MAIN); run(l, 20000, 0.2f); l.command(1, MAIN); run(l, 10, 0.f);
   check(std::abs(l.t[0].len-30000) < 3 && std::abs(l.t[1].len-20000) < 4 && l.t[2].state == REC, "sequenza libera: un tasto passa alla successiva");
 
+  // riprese: dopo le 4 parti ogni giro ne registra una nuova
+  for (int lat : {0, 10}) {
+    l.s = Settings(); l.init(sr); l.s.monitor = 0; l.s.bars = 1; l.s.sequence = true; l.s.latencyMs = lat;
+    const int d = (int)(lat * 48), cycle = 4 * bar;
+    l.command(0, MAIN);
+    std::vector<float> in((size_t)(3*cycle + d + bar/2), 0.f), out(in.size()), r(in.size());
+    for (int i = d; i < (int)in.size(); ++i) in[(size_t)i] = 0.1f * (float)((i-d)/cycle + 1) + 0.01f * (float)(((i-d)/bar) % 4);
+    l.process(in.data(), in.data(), out.data(), r.data(), (int)in.size());
+    bool n = true; for (auto& x : l.t) n &= x.takes == 3; check(n && l.takesRunning(), "riprese: una per giro");
+    check(std::abs(out[(size_t)(cycle + bar/2)] - 0.1f) < 1e-3, "riprese: intanto senti la prima");
+    l.stopAll(); check(!l.takesRunning() && l.t[0].takes == 3, "riprese: stop, il giro a meta' si scarta");
+    l.select(1, 2); l.playAll(); o = run(l, 2*bar, 0.f);
+    check(std::abs(o[bar/2-d] - 0.1f) < 1e-3 && std::abs(o[bar+bar/2-d] - 0.31f) < 1e-3, "riprese: suona quella scelta");
+    bool clean = true; for (int i = 0; i < 4; ++i) for (int k = 0; k < 3; ++k) { const float* b = l.t[i].mem[0].get() + (size_t)k*l.t[i].len; const float v = 0.1f*(k+1)+0.01f*i;
+      clean &= std::abs(b[10]-v) < 1e-3 && std::abs(b[l.t[i].len-10]-v) < 1e-3; }
+    check(clean, "riprese: ognuna contiene solo il suo giro");
+    check(!l.takesRunning(), "riprese: riparti non registra");
+  }
   return fails ? 1 : 0;
 }

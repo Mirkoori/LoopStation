@@ -31,7 +31,7 @@ h1{font-size:34px;font-weight:800;letter-spacing:.14em;background:linear-gradien
 .track h2{display:flex;align-items:center;gap:9px;font-size:13px;letter-spacing:.25em;color:var(--c)}
 .track h2::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 14px var(--c)}
 .track h2 em{margin-left:auto;font-style:normal;letter-spacing:0;color:var(--dim);font-variant-numeric:tabular-nums}
-.big{display:block;width:176px;height:176px;margin:14px auto 12px;border-radius:50%;padding:0;border:0;position:relative;
+.big{display:block;width:164px;height:164px;margin:12px auto 10px;border-radius:50%;padding:0;border:0;position:relative;
   background:conic-gradient(var(--ring,var(--c)) calc(var(--p,0)*1turn),#2c3044 0)}
 .big::after{content:"";position:absolute;inset:9px;border-radius:50%;background:radial-gradient(circle at 50% 30%,#2b2e44,#0e0f1a)}
 .big b{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:21px;letter-spacing:.08em}
@@ -42,6 +42,8 @@ h1{font-size:34px;font-weight:800;letter-spacing:.14em;background:linear-gradien
 .rec .big b small,.dub .big b small{color:#fff}
 .armed .big{animation:blink .7s infinite}@keyframes blink{50%{box-shadow:0 0 0 8px #e8334f55}}
 canvas{width:100%;height:58px;display:block;background:#05060c;border-radius:12px;border:1px solid #252938}
+.takes{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;margin-top:8px}.takes button{padding:3px 0;font-size:11px;border-radius:6px}
+.takes button.on{background:var(--c);border-color:var(--c);color:#0b0c12}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}.row button{padding:7px 4px;font-size:12px}
 .row button.on{background:var(--c);border-color:var(--c);color:#0b0c12}
 label{display:block;font-size:11px;color:var(--dim);margin-top:10px}label span{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -88,10 +90,11 @@ let S={midi:[],learning:-1},learn=false,peaks=[[],[],[],[]],last=[],taps=[],conf
 const tracks=COLORS.map((c,i)=>{
   const el=document.createElement('section');el.className='panel track';el.style.setProperty('--c',c);
   el.innerHTML=`<h2>LOOP ${i+1}<em></em></h2><button class="big" data-a="${i*5}"><b></b></button><canvas width="500" height="116"></canvas>
+  <div class="takes">${Array.from({length:8},(_,k)=>`<button data-a="${23+i*8+k}" title="Ripresa ${k+1}">${k+1}</button>`).join('')}</div>
   <div class="row"><button data-a="${i*5+1}">■ Ferma</button><button data-a="${i*5+2}">↶ Annulla</button><button data-a="${i*5+4}">⇄ Reverse</button><button data-a="${i*5+3}">✕ Cancella</button></div>
   <label>Volume <span></span><input type="range" data-p="vol${i}" min="0" max="1.5" step=".01"></label>`;
   $('#tracks').append(el);
-  return{el,c,big:el.querySelector('.big'),txt:el.querySelector('b'),len:el.querySelector('em'),cv:el.querySelector('canvas'),b:[...el.querySelectorAll('.row button')]};
+  return{el,c,big:el.querySelector('.big'),txt:el.querySelector('b'),len:el.querySelector('em'),cv:el.querySelector('canvas'),b:[...el.querySelectorAll('.row button')],tk:[...el.querySelectorAll('.takes button')]};
 });
 for(let i=0;i<4;i++)$('#beats').append(Object.assign(document.createElement('i'),{className:i?'':'one'}));
 
@@ -115,7 +118,7 @@ for(const b of $$('[data-a]')){b.onpointerdown=e=>{if(e.button===0&&!b.disabled)
 for(const b of $$('.tog'))b.onclick=()=>{const k=b.dataset.t,v=S[k]>.5?0:1;S[k]=v;b.classList.toggle('on',!!v);send('set',k,v)};
 for(const b of $$('[data-mode]'))b.onclick=()=>{S.sequence=+b.dataset.mode;showMode();send('set','sequence',S.sequence)};
 function showMode(){const q=S.sequence>.5?1:0;for(const b of $$('[data-mode]'))b.classList.toggle('on',+b.dataset.mode===q);if(!learn)$('#help').textContent=HELP[q]}
-const HELP=['Tasto tondo: registra → ascolta → sovraincidi · Annulla toglie (o rimette) l’ultima sovraincisione · tasti 1-4','Premi il loop 1: registra 1, 2, 3, 4 di seguito, poi la sequenza parte da capo · Ferma durante la registrazione: tiene le parti già fatte'];
+const HELP=['Tasto tondo: registra → ascolta → sovraincidi · Annulla toglie (o rimette) l’ultima sovraincisione · tasti 1-4','Premi il loop 1: registra 1-4, poi continua a registrare riprese a ogni giro finché non fermi · dopo, scegli la ripresa con i numeri'];
 $('#bars').onchange=e=>send('set','bars',+e.target.value);
 $('#tempo').onchange=e=>send('set','tempo',Math.min(220,Math.max(40,+e.target.value||100)));
 $('#tap').onclick=()=>{const t=performance.now();if(t-taps.at(-1)>2000)taps=[];taps.push(t);taps=taps.slice(-5);
@@ -155,6 +158,9 @@ function onMeter(m){
     let sub2=b,top=a;
     if(seq&&x.s===2)sub2=Math.round(S.bars)?'poi passa al prossimo':'premi per il prossimo';
     if(queued){top=x.s===4?'◉ DUB':'IN CODA';sub2=x.s===4?'quando tocca a lui':'premi per sovraincidere'}
+    if(seq&&x.taking&&x.s===3&&x.cur){top='● REC';sub2=x.takes<8?'ripresa '+(x.takes+1):'riprese piene';t.el.className='panel track rec'}
+    else if(seq&&x.taking&&queued)sub2='riprese: '+x.takes;
+    t.tk.forEach((q,k)=>{q.disabled=!learn&&k>=(x.takes||0);q.classList.toggle('on',(x.takes||0)>0&&k===x.sel)});
     const html=top+'<small>'+sub2+'</small>';if(t.txt.innerHTML!==html)t.txt.innerHTML=html;
     t.len.textContent=x.sec?x.sec.toFixed(1)+' s':'';
     t.b[0].disabled=!learn&&x.s===0;t.b[1].disabled=!learn&&!x.undo;t.b[2].disabled=!learn&&!x.sec;t.b[3].disabled=!learn&&x.s===0;

@@ -5,7 +5,9 @@
 #include <mutex>
 #include "../engine/looper.hpp"
 
-constexpr int NUM_ACTIONS = ll::TRACKS * 5 + 3;   // 5 comandi per traccia + stop/play/cancella tutti
+constexpr int FIRST_TAKE = ll::TRACKS * 5 + 3;                      // 5 comandi per traccia + stop/play/cancella tutti
+constexpr int NUM_ACTIONS = FIRST_TAKE + ll::TRACKS * ll::MAX_TAKES;   // + scelta delle riprese
+static_assert(NUM_ACTIONS <= 64);
 constexpr int PEAKS = 160;
 
 class Processor final : public juce::AudioProcessor {
@@ -35,7 +37,7 @@ public:
   std::atomic<uint64_t> actions { 0 };
   std::atomic<int> learning { -1 };
   std::array<std::atomic<int>, NUM_ACTIONS> map;   // -1, oppure 0..127 nota, 128..255 CC
-  struct Info { std::atomic<int> state { 0 }; std::atomic<float> progress { 0 }, seconds { 0 }; std::atomic<bool> undo { false }, reversed { false }, current { false }; };
+  struct Info { std::atomic<int> state { 0 }; std::atomic<float> progress { 0 }, seconds { 0 }; std::atomic<bool> undo { false }, reversed { false }, current { false }, taking { false }; std::atomic<int> takes { 0 }, sel { 0 }; };
   std::array<Info, ll::TRACKS> info;
   std::atomic<float> beat { 0 }, bpm { 120 }, level { 0 };
   std::atomic<bool> hostPlaying { false }, hostTempo { false };
@@ -43,7 +45,7 @@ public:
   std::vector<float> peaks(int track);
 
 private:
-  struct Saved { std::vector<float> ch[2]; double rate = 48000, beats = 0; bool reversed = false; };
+  struct Saved { std::vector<float> ch[2]; double rate = 48000, beats = 0; bool reversed = false; int takes = 1, sel = 0; };
   void apply(int i, const Saved&);
   void publish();
   void runActions();

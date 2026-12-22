@@ -27,5 +27,12 @@ int main() {
   check(b.info[0].state == ll::STOPPED && std::abs(b.info[0].seconds - a.info[0].seconds) < 0.01f, "progetto ricaricato, anche a 44.1 kHz");
   b.actions |= 1; play(b, 0, 1); check(std::abs(play(b, 0, 40) - 0.5f) < 0.01f, "stesso audio dopo il salvataggio");
   check(b.map[0] == 128 + 64, "mappatura salvata");
+  Processor c; c.setPlayConfigDetails(2, 2, 48000, 512); c.prepareToPlay(48000, 512);
+  set(c, "sequence", 1); set(c, "bars", 1); set(c, "monitor", 0);
+  c.actions |= 1; play(c, 0.2f, 188 * 4); play(c, 0.4f, 188 * 5);
+  check(c.info[0].takes >= 2, "riprese nel plugin");
+  juce::MemoryBlock d2; c.getStateInformation(d2);
+  Processor e; e.setStateInformation(d2.getData(), (int)d2.getSize()); e.setPlayConfigDetails(2, 2, 48000, 512); e.prepareToPlay(48000, 512);
+  check(e.info[0].takes >= 2 && e.info[3].takes >= 1, "riprese salvate nel progetto");
   return fails;
 }

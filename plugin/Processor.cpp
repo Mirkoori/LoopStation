@@ -55,8 +55,8 @@ void Processor::prepareToPlay(double sampleRate, int blockSize) {
       const auto& t = looper.t[i];
       if (t.len > 0) {
         auto& s = pending[(size_t)i];
-        for (int c = 0; c < 2; ++c) s.ch[c].assign(t.buf[c].begin(), t.buf[c].begin() + t.len);
-        s.rate = looper.sr; s.beats = t.beats; s.reversed = t.reversed;
+        for (int c = 0; c < 2; ++c) s.ch[c].assign(t.mem[c].get(), t.mem[c].get() + (size_t)t.len * t.takes);
+        s.rate = looper.sr; s.beats = t.beats; s.reversed = t.reversed; s.takes = t.takes; s.sel = t.sel;
       }
     }
   looper.init(sampleRate);
@@ -66,20 +66,22 @@ void Processor::prepareToPlay(double sampleRate, int blockSize) {
 }
 
 void Processor::apply(int i, const Saved& s) {
-  const int n = (int)s.ch[0].size();
+  const int takes = juce::jmax(1, s.takes), n = (int)s.ch[0].size() / takes;
   if (n == 0) return;
-  if (juce::exactlyEqual(s.rate, looper.sr)) { looper.restore(i, s.ch[0].data(), s.ch[1].data(), n, s.beats, s.reversed); return; }
+  if (juce::exactlyEqual(s.rate, looper.sr)) { looper.restore(i, s.ch[0].data(), s.ch[1].data(), n, s.beats, s.reversed, takes, s.sel); return; }
   const double ratio = s.rate / looper.sr;
   const int m = juce::jmin(looper.maxLength(), (int)std::llround(n / ratio));
+  const int kept = juce::jmin(takes, looper.maxTakes(m));
   std::vector<float> out[2];
   for (int c = 0; c < 2; ++c) {
-    out[c].resize((size_t)m);
-    for (int j = 0; j < m; ++j) {
-      const double p = j * ratio; const int a = juce::jmin(n - 1, (int)p), b = (a + 1) % n; const float f = (float)(p - a);
-      out[c][(size_t)j] = s.ch[c][(size_t)a] * (1 - f) + s.ch[c][(size_t)b] * f;
-    }
+    out[c].resize((size_t)m * kept);
+    for (int k = 0; k < kept; ++k)
+      for (int j = 0; j < m; ++j) {
+        const double p = j * ratio; const int a = juce::jmin(n - 1, (int)p), b = (a + 1) % n; const float f = (float)(p - a);
+        out[c][(size_t)k * m + j] = s.ch[c][(size_t)k * n + a] * (1 - f) + s.ch[c][(size_t)k * n + b] * f;
+      }
   }
-  looper.restore(i, out[0].data(), out[1].data(), m, s.beats, s.reversed);
+  looper.restore(i, out[0].data(), out[1].data(), m, s.beats, s.reversed, kept, s.sel);
 }
 
 void Processor::runActions() {
@@ -89,7 +91,8 @@ void Processor::runActions() {
     if (a < ll::TRACKS * 5) looper.command(a / 5, (ll::Cmd)(a % 5));
     else if (a == ll::TRACKS * 5) looper.stopAll();
     else if (a == ll::TRACKS * 5 + 1) looper.playAll();
-    else looper.clearAll();
+    else if (a == ll::TRACKS * 5 + 2) looper.clearAll();
+    else looper.select((a - FIRST_TAKE) / ll::MAX_TAKES, (a - FIRST_TAKE) % ll::MAX_TAKES);
   }
 }
 
@@ -163,7 +166,7 @@ void Processor::publish() {
     const auto& t = looper.t[i]; auto& o = info[(size_t)i];
     o.state = (int)t.state; o.progress = looper.progress(i);
     o.seconds = t.len > 0 ? (float)(t.len / looper.sr) : 0.f;
-    o.undo = t.canUndo; o.reversed = t.reversed; o.current = looper.current == i;
+    o.undo = t.canUndo; o.reversed = t.reversed; o.current = looper.current == i; o.taking = looper.takesRunning(); o.takes = t.takes; o.sel = t.sel;
   }
   beat = (float)looper.beat; bpm = (float)looper.bpm; version = looper.contentVersion();
 }
@@ -192,11 +195,12 @@ void Processor::getStateInformation(juce::MemoryBlock& data) {
       int n = 0;
       { const juce::SpinLock::ScopedLockType lock(audioLock); if (prepared && looper.t[i].state != ll::REC) n = looper.t[i].len; }
       if (n <= 0) { if (!prepared) s = pending[(size_t)i]; continue; }
-      for (auto& c : s.ch) c.resize((size_t)n);
-      const juce::SpinLock::ScopedLockType lock(audioLock);
       const auto& t = looper.t[i];
-      for (int c = 0; c < 2; ++c) std::copy(t.buf[c].begin(), t.buf[c].begin() + n, s.ch[c].begin());
-      s.rate = looper.sr; s.beats = t.beats; s.reversed = t.reversed;
+      const int takes = juce::jmax(1, t.takes);
+      for (auto& c : s.ch) c.resize((size_t)n * takes);
+      const juce::SpinLock::ScopedLockType lock(audioLock);
+      for (int c = 0; c < 2; ++c) std::copy(t.mem[c].get(), t.mem[c].get() + (size_t)n * takes, s.ch[c].begin());
+      s.rate = looper.sr; s.beats = t.beats; s.reversed = t.reversed; s.takes = takes; s.sel = t.sel;
     }
   }
   auto tree = state.copyState();
@@ -223,6 +227,7 @@ void Processor::getStateInformation(juce::MemoryBlock& data) {
     juce::ValueTree loop("LOOP");
     loop.setProperty("track", i, nullptr); loop.setProperty("rate", s.rate, nullptr); loop.setProperty("beats", s.beats, nullptr);
     loop.setProperty("reversed", s.reversed, nullptr); loop.setProperty("gain", peak, nullptr); loop.setProperty("audio", flac, nullptr);
+    loop.setProperty("takes", s.takes, nullptr); loop.setProperty("sel", s.sel, nullptr);
     tree.appendChild(loop, nullptr);
   }
   juce::MemoryOutputStream stream(data, false);
@@ -245,13 +250,14 @@ void Processor::setStateInformation(const void* data, int size) {
     juce::FlacAudioFormat format;
     std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(new juce::MemoryInputStream(*flac, false), true));
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0) continue;
-    const int n = (int)juce::jmin<int64_t>(reader->lengthInSamples, (int64_t)(ll::MAX_SECONDS * 192000));
+    const int n = (int)juce::jmin<int64_t>(reader->lengthInSamples, (int64_t)(ll::MAX_SECONDS * 4 * 192000));
     juce::AudioBuffer<float> audio(2, n);
     reader->read(&audio, 0, n, 0, true, true);
     audio.applyGain((float)child["gain"]);
     auto& s = loops[(size_t)i];
     for (int ch = 0; ch < 2; ++ch) s.ch[ch].assign(audio.getReadPointer(ch), audio.getReadPointer(ch) + n);
     s.rate = reader->sampleRate; s.beats = child["beats"]; s.reversed = child["reversed"];
+    s.takes = juce::jlimit(1, ll::MAX_TAKES, (int)child.getProperty("takes", 1)); s.sel = child.getProperty("sel", 0);
   }
   state.replaceState(tree);
   const bool seq = sequence->load() > 0.5f;

@@ -3,17 +3,23 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <memory>
 #include <vector>
 
 namespace ll {
 constexpr int TRACKS = 4;
 constexpr double MAX_SECONDS = 72.0;
+constexpr int MAX_TAKES = 8;     // riprese per parte (meno se sono molto lunghe)
 enum State { EMPTY, ARMED, REC, PLAY, DUB, STOPPED };
 enum Cmd { MAIN, STOP, UNDO, CLEAR, REVERSE };
 
 struct Track {
   State state = EMPTY;
-  std::vector<float> buf[2], old[2];
+  std::shared_ptr<float> mem[2];    // tutte le riprese, una dopo l'altra (memoria usata solo se scritta)
+  float* buf[2] = { nullptr, nullptr };   // la ripresa selezionata
+  std::vector<float> old[2];
+  int takes = 0, sel = 0, fadeIn = 0;
   std::vector<uint32_t> mark;   // in quale sovraincisione il campione e' stato salvato
   uint32_t pass = 0;
   int len = 0, pos = 0, count = 0, tail = 0;
@@ -41,12 +47,28 @@ public:
     sr = rate; maxLen = (int)(MAX_SECONDS * rate);
     for (auto& x : t) {
       x = Track();
-      for (int c = 0; c < 2; ++c) { x.buf[c].assign((size_t)maxLen, 0.f); x.old[c].assign((size_t)maxLen, 0.f); }
+      for (int c = 0; c < 2; ++c) {
+        x.mem[c] = std::shared_ptr<float>(static_cast<float*>(std::calloc((size_t)capacity(), sizeof(float))), std::free);
+        x.buf[c] = x.mem[c].get(); x.old[c].assign((size_t)maxLen, 0.f);
+      }
       x.mark.assign((size_t)maxLen, 0u);
     }
-    beat = 0; hostWas = false; playing = false; bpm = 120; clickEnv = 0; current = -1; chain = -1; seqAnchor = 0; seqWas = s.sequence;
+    beat = 0; hostWas = false; playing = false; bpm = 120; clickEnv = 0; current = -1; chain = -1; takeRec = false; recSeg = -1; seqAnchor = 0; seqWas = s.sequence;
   }
   int maxLength() const { return maxLen; }
+  int capacity() const { return maxLen * 4; }
+  int maxTakes(int len) const { return len > 0 ? std::min(MAX_TAKES, capacity() / len) : 0; }
+  bool takesRunning() const { return takeRec; }
+
+  // sceglie quale ripresa suona
+  void select(int i, int n) {
+    if (i < 0 || i >= TRACKS) return;
+    auto& x = t[i];
+    if (n < 0 || n >= x.takes || n == x.sel) return;
+    if (x.state == DUB) x.state = PLAY;
+    x.sel = n; x.canUndo = false; x.fadeIn = (int)(0.005 * sr); ++version;
+    for (int c = 0; c < 2; ++c) x.buf[c] = x.mem[c].get() + (size_t)n * (size_t)x.len;
+  }
 
   // una volta per blocco, prima di process()
   void transport(bool hostPlaying, double hostBeat, double hostBpm) {
@@ -58,13 +80,14 @@ public:
         else if (hostPlaying && x.state == STOPPED && x.byTransport) { x.state = PLAY; x.byTransport = false; x.pos = 0; }
       }
     if (s.follow && hostPlaying && !hostWas) seqAnchor = std::floor(beat / beatsPerBar + 1.0e-6) * beatsPerBar;
+    if (s.follow && hostPlaying != hostWas) endTakes();
     hostWas = hostPlaying; playing = hostPlaying;
   }
 
   // cambio di modalita': i loop restano, fermi
   void mode() {
     if (s.sequence == seqWas) return;
-    seqWas = s.sequence; current = -1; chain = -1;
+    seqWas = s.sequence; current = -1; chain = -1; endTakes();
     for (auto& x : t) {
       stop(x); x.byTransport = false;
       if (s.sequence && x.len > 0 && x.beats <= 0) { x.beats = x.len / sr * bpm / 60.0; x.synced = true; }
@@ -77,6 +100,7 @@ public:
     auto& x = t[i];
     switch (c) {
       case MAIN:
+        if (takeRec && (x.state == PLAY)) { endTakes(); break; }   // basta riprese, la sequenza continua
         if (x.state == EMPTY) record(i);
         else if (x.state == ARMED) x.state = EMPTY;                 // annulla
         else if (x.state == REC) closeRequest(x);
@@ -86,6 +110,7 @@ public:
         else { x.state = PLAY; x.pos = 0; x.byTransport = false; }
         break;
       case STOP:
+        endTakes();
         if (!s.sequence) { stop(x); x.byTransport = false; }
         else if (x.state == REC || x.state == ARMED) { stop(x); restart(); }   // scarta e suona le precedenti
         else stopAll();
@@ -98,13 +123,13 @@ public:
           ++version;
         }
         break;
-      case CLEAR: clear(x); break;
+      case CLEAR: endTakes(); clear(x); break;
       case REVERSE: x.reversed = !x.reversed; break;
     }
   }
-  void stopAll() { mode(); for (auto& x : t) { stop(x); x.byTransport = false; } current = -1; }
+  void stopAll() { mode(); endTakes(); for (auto& x : t) { stop(x); x.byTransport = false; } current = -1; }
   void playAll() { mode(); if (s.sequence) restart(); for (auto& x : t) if (x.state == STOPPED) { x.state = PLAY; x.pos = 0; x.byTransport = false; } }
-  void clearAll() { for (auto& x : t) clear(x); }
+  void clearAll() { endTakes(); for (auto& x : t) clear(x); }
 
   // in e out possono essere gli stessi buffer
   void process(const float* inL, const float* inR, float* outL, float* outR, int n) {
@@ -115,6 +140,7 @@ public:
     mode();
     for (int k = 0; k < n; ++k) {
       sequence();
+      if (takeRec) recordTake(inL ? inL[k] : 0.f, inR ? inR[k] : 0.f, lat, perSample);
       const float in[2] = { inL ? inL[k] : 0.f, inR ? inR[k] : 0.f };
       float mix[2] = { in[0] * s.monitor, in[1] * s.monitor };
       for (int i = 0; i < TRACKS; ++i) {
@@ -133,6 +159,7 @@ public:
         const double where = position(x);
         if (s.sequence)      // 3 ms di sfumatura ai bordi di ogni parte
           x.gain = x.vol * (float)std::clamp(std::min(where, x.len - where) / (0.003 * sr), 0.0, 1.0);
+        if (x.fadeIn > 0) { x.gain *= 1.f - (float)x.fadeIn / (float)(0.005 * sr); --x.fadeIn; }
         const int i0 = std::min((int)where, x.len - 1), i1 = (i0 + 1) % x.len;
         const float fr = (float)(where - i0);
         int w = x.synced ? (int)(where + 0.5) - lat : x.pos - lat;       // scrittura: compensa la latenza
@@ -180,18 +207,24 @@ public:
   // cambia ogni volta che il contenuto di un loop cambia (per ridisegnare le onde)
   uint32_t contentVersion() const { return version; }
 
-  // ripristino di un loop salvato
-  void restore(int i, const float* l, const float* r, int n, double beats, bool reversed) {
+  // ripristino di un loop salvato: l e r contengono le riprese una dopo l'altra
+  void restore(int i, const float* l, const float* r, int n, double beats, bool reversed, int takes = 1, int sel = 0) {
     auto& x = t[i]; clear(x);
     n = std::min(n, maxLen); if (n <= 0) return;
-    std::copy(l, l + n, x.buf[0].begin()); std::copy(r, r + n, x.buf[1].begin());
-    x.len = n; x.beats = beats; x.synced = beats > 0; x.reversed = reversed; x.anchor = 0; x.state = STOPPED; ++version;
+    takes = std::clamp(takes, 1, maxTakes(n));
+    std::copy(l, l + (size_t)n * takes, x.mem[0].get()); std::copy(r, r + (size_t)n * takes, x.mem[1].get());
+    x.len = n; x.takes = takes; x.beats = beats; x.synced = beats > 0; x.reversed = reversed; x.anchor = 0; x.state = STOPPED;
+    x.sel = std::clamp(sel, 0, takes - 1);
+    for (int c = 0; c < 2; ++c) x.buf[c] = x.mem[c].get() + (size_t)x.sel * n;
+    ++version;
   }
 
 private:
   int maxLen = 0;
   bool playing = false, hostWas = false, seqWas = false;
   int chain = -1;               // prossima traccia da registrare in sequenza
+  bool takeRec = false, recWhole = false;   // registrazione continua delle riprese
+  int recSeg = -1, recAt = 0;
   double chainStart = 0, seqAnchor = 0;
   uint32_t version = 0, passes = 0;
   float clickEnv = 0, clickPhase = 0, clickStep = 0;
@@ -225,6 +258,39 @@ private:
       p = std::max(0.0, p - x.beats);
     }
   }
+  void endTakes() { takeRec = false; recSeg = -1; }   // il giro incompleto si scarta
+  // l'ingresso (ritardato della latenza) va in una ripresa nuova della parte a cui appartiene
+  void recordTake(float l, float r, int lat, double perSample) {
+    double total = 0;
+    for (auto& x : t) if (x.state == PLAY) total += x.beats;
+    const double when = beat - lat * perSample - seqAnchor;
+    if (total <= 0 || when < -perSample * 0.5) return;
+    double p = std::fmod(std::max(0.0, when), total);
+    if (total - p < perSample * 0.5) p = 0;
+    for (int i = 0; i < TRACKS; ++i) {
+      auto& x = t[i];
+      if (x.state != PLAY) continue;
+      if (p >= x.beats - perSample * 0.5) { p = std::max(0.0, p - x.beats); continue; }
+      const int at = std::clamp((int)(p / x.beats * x.len + 0.5), 0, x.len - 1);
+      if (i != recSeg || at < recAt) {           // parte nuova o giro nuovo
+        closeTake();
+        recSeg = i; recWhole = at <= 2;
+      }
+      recAt = at;
+      if (x.takes < maxTakes(x.len)) {
+        const size_t j = (size_t)x.takes * x.len + at;
+        x.mem[0].get()[j] = l; x.mem[1].get()[j] = r;
+        if (at >= x.len - 1) { closeTake(); recSeg = i; recWhole = false; }
+      }
+      return;
+    }
+  }
+  void closeTake() {
+    if (recSeg < 0) return;
+    auto& x = t[recSeg];
+    if (recWhole && x.len > 0 && recAt >= x.len - 3 && x.takes < maxTakes(x.len)) { ++x.takes; ++version; }
+    recWhole = false;
+  }
   // riparte dalla prima parte
   void restart() {
     for (auto& x : t) if (x.state == STOPPED) { x.state = PLAY; x.byTransport = false; }
@@ -239,19 +305,21 @@ private:
       prepare(x); x.synced = true; x.state = REC; x.start = chainStart; x.count = lat;
       if (s.bars > 0) x.end = x.start + barsBeats();
     } else {
-      seqAnchor = chainStart;
+      seqAnchor = chainStart; takeRec = i >= TRACKS; recSeg = -1;
       for (auto& x : t) if (x.state == STOPPED) x.state = PLAY;
     }
   }
   double barsBeats() const { return std::min<double>(s.bars * beatsPerBar, std::floor(maxBeats() / beatsPerBar) * beatsPerBar); }
   void prepare(Track& x) {
     x.len = 0; x.count = 0; x.pos = 0; x.tail = 0; x.reversed = false; x.canUndo = false; x.byTransport = false; x.end = 0; x.beats = 0;
+    x.takes = 0; x.sel = 0;
+    for (int c = 0; c < 2; ++c) x.buf[c] = x.mem[c].get();
   }
   void record(int i) {
     // un solo loop in registrazione alla volta
     for (auto& y : t) { if (y.state == REC) closeRequest(y); else if (y.state == ARMED) y.state = EMPTY; else if (y.state == DUB) y.state = PLAY; }
     auto& x = t[i];
-    prepare(x); current = -1; chain = -1;
+    endTakes(); prepare(x); current = -1; chain = -1;
     x.synced = s.quantize || s.sequence;
     if (!s.quantize) {
       x.state = REC; x.start = beat;
@@ -295,7 +363,7 @@ private:
     }
   }
   void finish(Track& x, int n, double anchor) {
-    x.len = n; x.anchor = anchor; x.pos = 0; x.state = PLAY; x.gain = x.vol;
+    x.len = n; x.takes = 1; x.anchor = anchor; x.pos = 0; x.state = PLAY; x.gain = x.vol;
     x.tail = (int)(0.01 * sr); x.dubGain = 0; ++version;
     if (s.sequence) { x.tail = 0; x.gain = 0; chain = (int)(&x - t) + 1; chainStart = x.start + x.beats; }
   }
@@ -306,12 +374,12 @@ private:
   }
   void stop(Track& x) {
     if (x.state == ARMED) x.state = EMPTY;
-    else if (x.state == REC) { x.state = EMPTY; x.len = 0; }   // stop in registrazione = scarta
+    else if (x.state == REC) { x.state = EMPTY; x.len = 0; x.takes = 0; }   // stop in registrazione = scarta
     else if (x.state != EMPTY) x.state = STOPPED;
     x.tail = 0;
   }
   void clear(Track& x) {
-    x.state = EMPTY; x.len = 0; x.beats = 0; x.canUndo = false; x.reversed = false; x.byTransport = false; x.gain = 0; x.tail = 0; ++version;
+    x.state = EMPTY; x.len = 0; x.takes = 0; x.sel = 0; x.buf[0] = x.mem[0].get(); x.buf[1] = x.mem[1].get(); x.beats = 0; x.canUndo = false; x.reversed = false; x.byTransport = false; x.gain = 0; x.tail = 0; ++version;
   }
   void click(float* mix, double perSample) {
     bool armed = false, any = false;

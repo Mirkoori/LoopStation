@@ -64,7 +64,8 @@ void Editor::timerCallback() {
     const int s = t.state.load();
     recording |= s == ll::REC || s == ll::DUB;
     o->setProperty("s", s); o->setProperty("p", t.progress.load()); o->setProperty("sec", t.seconds.load());
-    o->setProperty("undo", t.undo.load()); o->setProperty("rev", t.reversed.load()); o->setProperty("cur", t.current.load());
+    o->setProperty("undo", t.undo.load()); o->setProperty("rev", t.reversed.load()); o->setProperty("cur", t.current.load()); o->setProperty("taking", t.taking.load());
+    o->setProperty("takes", t.takes.load()); o->setProperty("sel", t.sel.load());
     tracks.add(juce::var(o));
   }
   auto* meter = new juce::DynamicObject();
