@@ -16,7 +16,9 @@ input[type=number]{width:74px;cursor:text}
 .panel{--c:#9d7bff;background:linear-gradient(165deg,color-mix(in srgb,var(--c) 13%,#10111f),#0c0d18 60%);border:1px solid color-mix(in srgb,var(--c) 35%,transparent);border-radius:20px;padding:14px}
 header{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 h1{font-size:34px;font-weight:800;letter-spacing:.14em;background:linear-gradient(95deg,#ffc46b,#ff6f91 35%,#9d7bff 65%,#4fe0d0);-webkit-background-clip:text;background-clip:text;color:transparent}
-header small{margin-right:auto;color:var(--dim);letter-spacing:.35em;font-size:10px}
+#mode{margin:0 auto 0 14px;display:flex;gap:3px;background:#0c0d15;border-radius:12px;padding:3px}
+#mode button{border:0;background:none;color:var(--dim);padding:6px 16px}#mode button.on{background:linear-gradient(95deg,#ffc46b,#ff6f91);color:#1b0b10}
+.queued .big{--ring:#2c3044}
 #beats{display:flex;gap:6px;margin:0 6px}#beats i{width:11px;height:11px;border-radius:50%;background:#ffffff1c}
 #beats i.on{background:#ffc46b;box-shadow:0 0 14px #ffc46b}#beats i.one.on{background:#ff6f91;box-shadow:0 0 16px #ff6f91}
 #tempoBox{display:flex;align-items:center;gap:8px;color:var(--dim)}#hostBpm{color:var(--ink);font-weight:700;font-size:16px}
@@ -55,13 +57,13 @@ footer{color:var(--dim);font-size:11px;text-align:center;margin-top:10px;min-hei
 .learn button[data-a]{position:relative}
 [hidden]{display:none!important}
 </style></head><body><main>
-<header><h1>LOOP LAB</h1><small>LOOP STATION</small>
+<header><h1>LOOP LAB</h1><div id="mode" role="group" aria-label="Modo"><button data-mode="0" class="on">Loop</button><button data-mode="1">Sequenza</button></div>
   <div id="beats"></div>
   <div id="tempoBox">BPM <b id="hostBpm" hidden></b><input id="tempo" type="number" min="40" max="220" aria-label="BPM"><button id="tap">Tap</button></div>
   <button id="midi">MIDI learn</button><button id="unmap" hidden>Azzera MIDI</button>
 </header>
 <div class="panel opts">
-  <span>Durata</span><select id="bars" aria-label="Durata del loop"><option value="0">Libera</option><option value="1">1 battuta</option><option value="2">2 battute</option><option value="3">4 battute</option><option value="4">8 battute</option></select>
+  <span>Durata</span><select id="bars" aria-label="Durata del loop"><option value="0">Libera</option><option value="1">1 battuta</option><option value="2">2 battute</option><option value="3">4 battute</option><option value="4">8 battute</option><option value="5">16 battute</option></select>
   <button class="tog" data-t="quantize" title="Inizio e fine sulla battuta">Aggancia alle battute</button>
   <button class="tog" data-t="follow" title="Stop e Play della DAW fermano e riavviano i loop">Segui la DAW</button>
   <button class="tog" data-t="monitor" title="Il suono in ingresso passa in uscita">Ascolta ingresso</button>
@@ -111,13 +113,16 @@ function act(a){
 }
 for(const b of $$('[data-a]')){b.onpointerdown=e=>{if(e.button===0&&!b.disabled)act(+b.dataset.a)};b.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();act(+b.dataset.a)}}}
 for(const b of $$('.tog'))b.onclick=()=>{const k=b.dataset.t,v=S[k]>.5?0:1;S[k]=v;b.classList.toggle('on',!!v);send('set',k,v)};
+for(const b of $$('[data-mode]'))b.onclick=()=>{S.sequence=+b.dataset.mode;showMode();send('set','sequence',S.sequence)};
+function showMode(){const q=S.sequence>.5?1:0;for(const b of $$('[data-mode]'))b.classList.toggle('on',+b.dataset.mode===q);if(!learn)$('#help').textContent=HELP[q]}
+const HELP=['Tasto tondo: registra → ascolta → sovraincidi · Annulla toglie (o rimette) l’ultima sovraincisione · tasti 1-4','Premi il loop 1: registra 1, 2, 3, 4 di seguito, poi la sequenza parte da capo · Ferma durante la registrazione: tiene le parti già fatte'];
 $('#bars').onchange=e=>send('set','bars',+e.target.value);
 $('#tempo').onchange=e=>send('set','tempo',Math.min(220,Math.max(40,+e.target.value||100)));
 $('#tap').onclick=()=>{const t=performance.now();if(t-taps.at(-1)>2000)taps=[];taps.push(t);taps=taps.slice(-5);
   if(taps.length>1){const v=Math.round(60000*(taps.length-1)/(t-taps[0]));if(v>=40&&v<=220){$('#tempo').value=v;send('set','tempo',v)}}};
 $('#midi').onclick=()=>{learn=!learn;document.body.classList.toggle('learn',learn);$('#midi').classList.toggle('on',learn);$('#unmap').hidden=!learn;
   if(!learn)send('learn',-1);S.learning=-1;showMap();
-  $('#help').textContent=learn?'Clicca un comando, poi premi un pedale o un tasto del controller. In una DAW, manda il MIDI alla traccia del plugin.':'Tasto tondo: registra → ascolta → sovraincidi · Annulla toglie (o rimette) l’ultima sovraincisione · tasti 1-4'};
+  $('#help').textContent=learn?'Clicca un comando, poi premi un pedale o un tasto del controller. In una DAW, manda il MIDI alla traccia del plugin.':HELP[S.sequence>.5?1:0]};
 $('#unmap').onclick=()=>send('unmap');
 addEventListener('keydown',e=>{const n=+e.key-1;if(n>=0&&n<4&&!e.repeat&&!/INPUT|SELECT/.test(e.target.tagName))act(n*5)});
 function showMap(){for(const b of $$('[data-a]')){const a=+b.dataset.a,k=S.midi[a]??-1;b.classList.toggle('pick',learn&&S.learning===a);
@@ -126,7 +131,7 @@ function onState(s){
   S=s;for(const b of $$('.tog'))b.classList.toggle('on',s[b.dataset.t]>.5);
   $('#bars').value=Math.round(s.bars);if(document.activeElement!==$('#tempo'))$('#tempo').value=Math.round(s.tempo);
   for(const r of $$('input[type=range]'))if(!r.dataset.held){r.value=s[r.dataset.p];paint(r)}
-  showMap();
+  showMode();showMap();
 }
 function draw(i,p){
   const t=tracks[i],g=t.cv.getContext('2d'),W=t.cv.width,H=t.cv.height,w=peaks[i],m=last[i]||{};
@@ -134,7 +139,7 @@ function draw(i,p){
   g.fillStyle=m.s===2?'#e8334f':m.s===4?'#ffb454':t.c;g.globalAlpha=m.s===5?.35:1;
   for(let k=0;k<w.length;k++){const a=Math.max(1,Math.min(1,w[m.rev?w.length-1-k:k])*(H-14));g.fillRect(k*W/w.length,(H-a)/2,W/w.length-1,a)}
   g.globalAlpha=1;
-  if(m.s>=3&&m.s<=4){g.fillStyle='#fff';g.fillRect((m.rev?1-p:p)*(W-3),0,3,H)}
+  if(m.s>=3&&m.s<=4&&(!(S.sequence>.5)||m.cur)){g.fillStyle='#fff';g.fillRect((m.rev?1-p:p)*(W-3),0,3,H)}
 }
 function onMeter(m){
   const beat=Math.floor(((m.beat%4)+4)%4),live=m.playing||m.tracks.some(t=>t.s>0&&t.s<5);
@@ -143,18 +148,22 @@ function onMeter(m){
   $('#meter i').style.width=Math.min(100,Math.sqrt(m.level)*100)+'%';
   m.tracks.forEach((x,i)=>{
     const t=tracks[i];last[i]=x;
-    t.el.className='panel track '+NAMES[x.s];
+    const seq=S.sequence>.5,queued=seq&&(x.s===3||x.s===4)&&!x.cur;
+    t.el.className='panel track '+(queued?'queued':NAMES[x.s]);
     t.big.style.setProperty('--p',x.s===5?0:x.p);
     const [a,b]=[['● REC','registra'],['ATTENDI','parte sull’uno'],['● REC','premi per chiudere'],['▶ PLAY','premi per sovraincidere'],['◉ DUB','premi per ascoltare'],['■ STOP','premi per ripartire']][x.s];
-    const html=a+'<small>'+b+'</small>';if(t.txt.innerHTML!==html)t.txt.innerHTML=html;
+    let sub2=b,top=a;
+    if(seq&&x.s===2)sub2=Math.round(S.bars)?'poi passa al prossimo':'premi per il prossimo';
+    if(queued){top=x.s===4?'◉ DUB':'IN CODA';sub2=x.s===4?'quando tocca a lui':'premi per sovraincidere'}
+    const html=top+'<small>'+sub2+'</small>';if(t.txt.innerHTML!==html)t.txt.innerHTML=html;
     t.len.textContent=x.sec?x.sec.toFixed(1)+' s':'';
     t.b[0].disabled=!learn&&x.s===0;t.b[1].disabled=!learn&&!x.undo;t.b[2].disabled=!learn&&!x.sec;t.b[3].disabled=!learn&&x.s===0;
-    t.b[2].classList.toggle('on',x.rev);
+    t.b[2].classList.toggle('on',!!x.rev);
     draw(i,x.p);
   });
 }
 function fit(){const m=$('main');m.style.zoom=1;m.style.zoom=Math.min(innerWidth/1180,innerHeight/m.offsetHeight)}
 addEventListener('resize',fit);
-onMeter({beat:0,bpm:100,level:0,tracks:COLORS.map(()=>({s:0,p:0,sec:0}))});onState({bars:3,quantize:1,follow:1,monitor:1,click:0,tempo:100,master:1,feedback:1,latency:0,vol0:1,vol1:1,vol2:1,vol3:1,midi:[],learning:-1});fit();
+onMeter({beat:0,bpm:100,level:0,tracks:COLORS.map(()=>({s:0,p:0,sec:0}))});onState({sequence:0,bars:3,quantize:1,follow:1,monitor:1,click:0,tempo:100,master:1,feedback:1,latency:0,vol0:1,vol1:1,vol2:1,vol3:1,midi:[],learning:-1});fit();
 if(be){be.addEventListener('state',onState);be.addEventListener('meter',onMeter);be.addEventListener('waves',w=>{peaks=w;peaks.forEach((_,i)=>draw(i,last[i]?.p||0))});send('ready')}
 </script></body></html>

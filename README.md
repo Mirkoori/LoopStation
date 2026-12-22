@@ -1,6 +1,6 @@
 # LOOP LAB
 
-Loop station a 4 tracce (VST3, AU, standalone) che registra l'audio in ingresso. Progetto personale.
+Loop station a 4 tracce (VST3, AU, standalone) che registra l'audio in ingresso, con modo Loop e modo Sequenza. Progetto personale.
 
 - `engine/`  motore in C++ senza dipendenze
 - `plugin/`  plugin JUCE 9

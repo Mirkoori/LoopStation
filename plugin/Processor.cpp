@@ -11,7 +11,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout layout() {
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id, 1}, name, def));
   };
   l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"bars", 1}, "Durata",
-        juce::StringArray{"Libera", "1 battuta", "2 battute", "4 battute", "8 battute"}, 3));
+        juce::StringArray{"Libera", "1 battuta", "2 battute", "4 battute", "8 battute", "16 battute"}, 3));
+  flag("sequence", "Modo sequenza", false);
   flag("quantize", "Aggancia alle battute", true);
   flag("click", "Click", false);
   flag("follow", "Segui trasporto", true);
@@ -32,7 +33,7 @@ Processor::Processor()
     state(*this, nullptr, "LOOPLAB", layout()) {
   for (auto& m : map) m = -1;
   auto raw = [this](const char* id) { return state.getRawParameterValue(id); };
-  bars = raw("bars"); quantize = raw("quantize"); click = raw("click"); follow = raw("follow"); monitor = raw("monitor");
+  bars = raw("bars"); quantize = raw("quantize"); click = raw("click"); follow = raw("follow"); monitor = raw("monitor"); sequence = raw("sequence");
   feedback = raw("feedback"); master = raw("master"); latency = raw("latency"); tempo = raw("tempo");
   for (int i = 0; i < ll::TRACKS; ++i) vol[(size_t)i] = state.getRawParameterValue("vol" + juce::String(i));
 }
@@ -103,6 +104,7 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
   const int b = (int)bars->load();
   s.bars = b == 0 ? 0 : 1 << (b - 1);
   s.quantize = quantize->load() > 0.5f; s.click = click->load() > 0.5f; s.follow = follow->load() > 0.5f;
+  s.sequence = sequence->load() > 0.5f;
   s.monitor = monitor->load() > 0.5f ? 1.f : 0.f;
   s.feedback = feedback->load(); s.master = master->load(); s.latencyMs = latency->load();
   for (int i = 0; i < ll::TRACKS; ++i) looper.t[i].vol = vol[(size_t)i]->load();
@@ -115,6 +117,7 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
       if (auto v = pos->getBpm()) { hostBpm = *v; fromHost = true; }
       if (auto sig = pos->getTimeSignature()) looper.beatsPerBar = juce::jmax(1, juce::roundToInt(sig->numerator * 4.0 / sig->denominator));
     }
+  looper.mode();
   looper.transport(playing, ppq, hostBpm);
   hostPlaying = playing; hostTempo = fromHost;
 
@@ -160,7 +163,7 @@ void Processor::publish() {
     const auto& t = looper.t[i]; auto& o = info[(size_t)i];
     o.state = (int)t.state; o.progress = looper.progress(i);
     o.seconds = t.len > 0 ? (float)(t.len / looper.sr) : 0.f;
-    o.undo = t.canUndo; o.reversed = t.reversed;
+    o.undo = t.canUndo; o.reversed = t.reversed; o.current = looper.current == i;
   }
   beat = (float)looper.beat; bpm = (float)looper.bpm; version = looper.contentVersion();
 }
@@ -251,9 +254,11 @@ void Processor::setStateInformation(const void* data, int size) {
     s.rate = reader->sampleRate; s.beats = child["beats"]; s.reversed = child["reversed"];
   }
   state.replaceState(tree);
+  const bool seq = sequence->load() > 0.5f;
   const std::lock_guard<std::mutex> resize(resizeLock);
   const juce::SpinLock::ScopedLockType lock(audioLock);
   if (!prepared) { pending = std::move(loops); return; }
+  looper.s.sequence = seq; looper.mode();
   looper.clearAll();
   for (int i = 0; i < ll::TRACKS; ++i) apply(i, loops[(size_t)i]);
   publish();

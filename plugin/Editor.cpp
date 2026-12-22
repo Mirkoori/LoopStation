@@ -47,7 +47,7 @@ void Editor::timerCallback() {
   if (!ready) return;
 
   auto* settings = new juce::DynamicObject();
-  for (auto* id : { "bars", "quantize", "click", "follow", "monitor", "feedback", "master", "latency", "tempo", "vol0", "vol1", "vol2", "vol3" })
+  for (auto* id : { "bars", "quantize", "click", "follow", "monitor", "feedback", "master", "latency", "tempo", "sequence", "vol0", "vol1", "vol2", "vol3" })
     settings->setProperty(id, (double)processor.state.getRawParameterValue(id)->load());
   juce::Array<juce::var> keys;
   for (auto& k : processor.map) keys.add(k.load());
@@ -64,7 +64,7 @@ void Editor::timerCallback() {
     const int s = t.state.load();
     recording |= s == ll::REC || s == ll::DUB;
     o->setProperty("s", s); o->setProperty("p", t.progress.load()); o->setProperty("sec", t.seconds.load());
-    o->setProperty("undo", t.undo.load()); o->setProperty("rev", t.reversed.load());
+    o->setProperty("undo", t.undo.load()); o->setProperty("rev", t.reversed.load()); o->setProperty("cur", t.current.load());
     tracks.add(juce::var(o));
   }
   auto* meter = new juce::DynamicObject();

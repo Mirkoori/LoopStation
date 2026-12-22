@@ -43,5 +43,32 @@ int main() {
   l.transport(false, 0.0, 120); check(l.t[0].state == STOPPED, "stop della DAW ferma i loop");
   l.transport(true, 8.0, 120); check(l.t[0].state == PLAY, "play della DAW li fa ripartire");
   l.transport(true, 8.0, 90); o = run(l, 1000, 0.f); check(std::abs(o[900]-0.4f) < 1e-3, "cambio bpm senza buchi");
+  // sequenza: 1 -> 2 -> 3 -> 4 registrate di seguito, poi suonate in ordine
+  for (int lat : {0, 10}) {
+    l.s = Settings(); l.init(sr); l.s.monitor = 0; l.s.bars = 1; l.s.sequence = true; l.s.latencyMs = lat;
+    const int d = (int)(lat * 48);
+    l.command(0, MAIN);
+    { std::vector<float> in((size_t)(4*bar + d), 0.f), out(in.size()), r(in.size());
+      for (int i = d; i < (int)in.size(); ++i) in[(size_t)i] = 0.1f * (float)std::min(4, (i - d) / bar + 1);
+      l.process(in.data(), in.data(), out.data(), r.data(), (int)in.size()); }
+    bool all = true; for (auto& x : l.t) all &= x.state == PLAY && std::abs(x.len - bar) <= 1;
+    check(all, "sequenza: registra le 4 parti una dopo l'altra");
+    bool pure = true; for (int i = 0; i < 4; ++i) pure &= std::abs(l.t[i].buf[0][100] - 0.1f*(i+1)) < 1e-4 && std::abs(l.t[i].buf[0][bar-100] - 0.1f*(i+1)) < 1e-4;
+    check(pure, "sequenza: ogni parte contiene solo il suo audio");
+    o = run(l, 5*bar, 0.f);
+    bool order = true; for (int i = 0; i < 5; ++i) { int at = i*bar + bar/2 - d; order &= std::abs(o[(size_t)at] - 0.1f*(i%4+1)) < 1e-3; }
+    check(order, "sequenza: suona 1, 2, 3, 4 e da capo, una alla volta");
+  }
+  l.s = Settings(); l.init(sr); l.s.monitor = 0; l.s.bars = 16; l.s.sequence = true; l.transport(false, 0, 100);
+  l.command(0, MAIN); run(l, 16*4*28800 + 100, 0.2f, 512);
+  check(l.t[0].len == 16*4*28800 && l.t[1].state == REC, "sequenza: 16 battute, poi passa alla 2");
+  l.command(1, STOP); o = run(l, 48000, 0.f);
+  check(l.t[1].state == EMPTY && std::abs(o[24000]-0.2f) < 1e-3, "sequenza: Ferma in registrazione suona le parti fatte");
+  l.stopAll(); o = run(l, 1000, 0.f); check(std::abs(o[500]) < 1e-3, "sequenza: stop");
+  l.playAll(); o = run(l, 1000, 0.f); check(std::abs(o[500]-0.2f) < 1e-3, "sequenza: riparte");
+  l.s = Settings(); l.init(sr); l.s.monitor = 0; l.s.bars = 0; l.s.quantize = false; l.s.sequence = true;
+  l.command(0, MAIN); run(l, 30000, 0.1f); l.command(0, MAIN); run(l, 20000, 0.2f); l.command(1, MAIN); run(l, 10, 0.f);
+  check(std::abs(l.t[0].len-30000) < 3 && std::abs(l.t[1].len-20000) < 4 && l.t[2].state == REC, "sequenza libera: un tasto passa alla successiva");
+
   return fails ? 1 : 0;
 }

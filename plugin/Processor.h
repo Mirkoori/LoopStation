@@ -35,7 +35,7 @@ public:
   std::atomic<uint64_t> actions { 0 };
   std::atomic<int> learning { -1 };
   std::array<std::atomic<int>, NUM_ACTIONS> map;   // -1, oppure 0..127 nota, 128..255 CC
-  struct Info { std::atomic<int> state { 0 }; std::atomic<float> progress { 0 }, seconds { 0 }; std::atomic<bool> undo { false }, reversed { false }; };
+  struct Info { std::atomic<int> state { 0 }; std::atomic<float> progress { 0 }, seconds { 0 }; std::atomic<bool> undo { false }, reversed { false }, current { false }; };
   std::array<Info, ll::TRACKS> info;
   std::atomic<float> beat { 0 }, bpm { 120 }, level { 0 };
   std::atomic<bool> hostPlaying { false }, hostTempo { false };
@@ -53,6 +53,6 @@ private:
   std::array<Saved, ll::TRACKS> pending;
   bool prepared = false;
   std::array<std::atomic<float>*, ll::TRACKS> vol {};
-  std::atomic<float> *bars, *quantize, *click, *follow, *monitor, *feedback, *master, *latency, *tempo;
+  std::atomic<float> *bars, *quantize, *click, *follow, *monitor, *feedback, *master, *latency, *tempo, *sequence;
   std::vector<float> left, right;
 };
